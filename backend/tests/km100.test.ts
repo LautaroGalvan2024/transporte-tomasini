@@ -439,7 +439,7 @@ test(
           });
 
       await t.test(
-        "Excel del contador omite el provisional, mantiene el total y el detalle identifica la declaración pendiente",
+        "Excel del contador muestra el recorrido pendiente por separado y el detalle conserva la declaración provisional",
         async () => {
           for (const query of [
             "format=monthly&month=2025-06",
@@ -449,8 +449,13 @@ test(
             assert.equal(result.status, 200);
             const files = unzipSync(result.body);
             const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
-            assert.match(sheet, /<c r="G5"[^>]*><v>200<\/v>/);
+            assert.match(
+              strFromU8(files["xl/sharedStrings.xml"]),
+              /200 km recorridos · reparto pendiente/,
+            );
+            assert.match(sheet, /<c r="G5"[^>]*\/>/);
             assert.match(sheet, /<c r="H5"[^>]*\/>/);
+            assert.match(sheet, /COUNT\(G5:G\d+\)=COUNT\(A5:A\d+\)/);
             assert.match(sheet, /COUNT\(H5:H\d+\)=COUNT\(A5:A\d+\)/);
           }
           const detail = await exportTrips(
@@ -549,6 +554,7 @@ test(
           const sheet = strFromU8(
             unzipSync(result.body)["xl/worksheets/sheet1.xml"],
           );
+          assert.match(sheet, /<c r="G5"[^>]*><v>0<\/v>/);
           assert.match(sheet, /<c r="H5"[^>]*><v>200<\/v>/);
         },
       );

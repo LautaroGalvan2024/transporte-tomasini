@@ -20,7 +20,22 @@ const trip = {
   manualDistanceKm: null,
   endKm: 1372,
   controlCount: 0,
+  km100: 0,
 } satisfies MileageTrip;
+
+function numericCell(sheet: string, address: string) {
+  const match = new RegExp(
+    `<c r="${address}"(?![^>]* t="s")[^>]*><v>([^<]+)</v>`,
+  ).exec(sheet);
+  assert.ok(match, `Se esperaba un número en ${address}`);
+  return Number(match[1]);
+}
+
+function sharedStringValues(xml: string) {
+  return [...xml.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)].map(
+    (match) => match[1],
+  );
+}
 
 test("el CUIL opcional se imprime como texto en el encabezado de ambas planillas", async () => {
   for (const report of [mileageReport, monthlyMileageReport]) {
@@ -41,7 +56,44 @@ test("el CUIL opcional se imprime como texto en el encabezado de ambas planillas
   }
 });
 
-test("km al 100% conserva total recorrido, cero y faltantes sin sumar importes provisionales", async () => {
+test("ambas fichas separan los 374 km de un viaje en comunes y al 100 %", async () => {
+  const route = {
+    ...trip,
+    origin: "Rafaela",
+    destination: "Reconquista",
+    endKm: trip.startKm + 374,
+  };
+  for (const report of [mileageReport, monthlyMileageReport]) {
+    const files = unzipSync(
+      await report([374, 100, 0].map((km100) => ({ ...route, km100 }))),
+    );
+    const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
+    const strings = strFromU8(files["xl/sharedStrings.xml"]);
+    assert.match(strings, /Km\s+comunes\s+4\.2\.3/i);
+    assert.match(strings, /Km\s+al 100\s*%\s+4\.2\.3/i);
+    assert.doesNotMatch(strings, /reparto pendiente/i);
+    assert.deepEqual(
+      [5, 6, 7].map((row) => numericCell(sheet, `G${row}`)),
+      [0, 274, 374],
+    );
+    assert.deepEqual(
+      [5, 6, 7].map((row) => numericCell(sheet, `H${row}`)),
+      [374, 100, 0],
+    );
+    const last = report === mileageReport ? 28 : 7;
+    for (const column of ["G", "H"]) {
+      const range = `${column}5:${column}${last}`;
+      const formula = new RegExp(
+        `<c r="${column}${last + 1}"[^>]*><f>([^<]+)</f>`,
+      ).exec(sheet)?.[1];
+      assert.ok(formula);
+      assert.ok(formula.includes(`COUNT(${range})=COUNT(A5:A${last})`));
+      assert.ok(formula.includes(`SUM(${range})`));
+    }
+  }
+});
+
+test("ambas fichas identifican en la fila los viajes históricos y provisionales y dejan pendientes sus totales", async () => {
   const context = JSON.stringify({
     schemaVersion: 1,
     mode: "PENDING",
@@ -54,17 +106,37 @@ test("km al 100% conserva total recorrido, cero y faltantes sin sumar importes p
     const files = unzipSync(
       await report([
         { ...trip, km100: 80 },
-        { ...trip, km100: 0 },
         { ...trip, km100: null },
-        { ...trip, km100: 35, km100Context: context },
+        {
+          ...trip,
+          endKm: trip.startKm + 374,
+          km100: 35,
+          km100Context: context,
+        },
       ]),
     );
     const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
-    assert.match(sheet, /<c r="G5"[^>]*><v>172<\/v>/);
-    assert.match(sheet, /<c r="H5"[^>]*><v>80<\/v>/);
-    assert.match(sheet, /<c r="H6"[^>]*><v>0<\/v>/);
-    assert.match(sheet, /<c r="H7"[^>]*\/>/);
-    assert.match(sheet, /<c r="H8"[^>]*\/>/);
+    const strings = sharedStringValues(
+      strFromU8(files["xl/sharedStrings.xml"]),
+    );
+    const noteColumn = report === mileageReport ? "M" : "N";
+    for (const [row, distance] of [
+      [6, 172],
+      [7, 374],
+    ]) {
+      for (const column of ["G", "H"]) {
+        assert.match(sheet, new RegExp(`<c r="${column}${row}"[^>]*/>`));
+      }
+      const noteIndex = strings.indexOf(
+        `${distance} km recorridos · reparto pendiente`,
+      );
+      assert.notEqual(noteIndex, -1);
+      assert.match(
+        sheet,
+        new RegExp(`<c r="${noteColumn}${row}"[^>]* t="s"><v>${noteIndex}</v>`),
+      );
+    }
+    assert.match(sheet, /COUNT\(G5:G\d+\)=COUNT\(A5:A\d+\)/);
     assert.match(sheet, /COUNT\(H5:H\d+\)=COUNT\(A5:A\d+\)/);
   }
 });
@@ -81,23 +153,20 @@ test("la planilla usa fechas y horas argentinas y conserva cero, faltantes y tex
   assert.match(sheet, /<c r="G5"[^>]*><v>172<\/v>/);
   assert.match(sheet, /<c r="J5"[^>]*><v>0<\/v>/);
   assert.match(sheet, /<c r="J6"[^>]*\/>/);
-  for (const letter of ["H", "I", "K", "L"])
+  assert.match(sheet, /<c r="H5"[^>]*><v>0<\/v>/);
+  for (const letter of ["I", "K", "L"])
     assert.match(sheet, new RegExp('<c r="' + letter + '5"[^>]*\\/>'));
-  const getNumber = (cell: string) =>
-    Number(
-      new RegExp('<c r="' + cell + '"[^>]*><v>([^<]+)</v>').exec(sheet)?.[1],
-    );
   const excelEpoch = Date.UTC(1899, 11, 30);
   assert.equal(
-    getNumber("A5"),
+    numericCell(sheet, "A5"),
     (Date.UTC(2026, 7, 31) - excelEpoch) / 86_400_000,
   );
-  assert.equal(getNumber("B5"), (23 * 60 + 45) / 1440);
+  assert.equal(numericCell(sheet, "B5"), (23 * 60 + 45) / 1440);
   assert.equal(
-    getNumber("D5"),
+    numericCell(sheet, "D5"),
     (Date.UTC(2026, 8, 1) - excelEpoch) / 86_400_000,
   );
-  assert.equal(getNumber("E5"), (2 * 60 + 30) / 1440);
+  assert.equal(numericCell(sheet, "E5"), (2 * 60 + 30) / 1440);
   assert.match(sheet, /COUNT\(J5:J28\)=COUNT\(A5:A28\)/);
   assert.match(sheet, /fitToPage="1"/);
   assert.match(
@@ -181,9 +250,7 @@ test("el mes completo cabe en una hoja con patente por viaje y totales mensuales
   assert.match(strings, /FIRMA DEL TRABAJADOR/);
   assert.match(strings, /Patente/);
   assert.doesNotMatch(strings, /N° DE PATENTE/);
-  const sharedStrings = [
-    ...strings.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g),
-  ].map((match) => match[1]);
+  const sharedStrings = sharedStringValues(strings);
   for (const [index, item] of trips.entries()) {
     const row = index + 5;
     assert.match(sheet, new RegExp(`<c r="G${row}"[^>]*><v>${index + 1}</v>`));
