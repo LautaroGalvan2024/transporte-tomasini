@@ -297,6 +297,7 @@ test(
           clientRequestId: randomUUID(),
         }).expect(409);
       }
+      const resolved = await resolveFixtureKm100(newAdmin, origin, direct.id);
       for (const format of ["detail", "form", "monthly"]) {
         const response = await oldAdmin
           .get("/api/trips/export")
@@ -321,10 +322,16 @@ test(
           assert.match(xml, /<c r="J3"[^>]*><v>350<\/v>/);
           assert.doesNotMatch(xml, /<c r="[HI]3"[^>]*><v>/);
         } else {
-          assert.match(xml, /<c r="G6"[^>]*><v>350<\/v>/);
+          assert.match(
+            xml,
+            new RegExp(`<c r="G6"[^>]*><v>${350 - resolved.km100}</v>`),
+          );
+          assert.match(
+            xml,
+            new RegExp(`<c r="H6"[^>]*><v>${resolved.km100}</v>`),
+          );
         }
       }
-      const resolved = await resolveFixtureKm100(newAdmin, origin, direct.id);
       const reviewed = (
         await write(newAdmin, "post", path + "/review", {
           version: resolved.version,

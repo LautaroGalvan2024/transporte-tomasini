@@ -493,7 +493,9 @@ test(
           assert.ok(strings.includes(secondTruck.plate));
           assert.ok(!strings.includes(truck.plate));
           assert.doesNotMatch(strings, /Viáticos ARS|Observaciones|Acoplado/);
-          assert.match(formSheet, /<c r="G5"[^>]*><v>150<\/v>/);
+          assert.match(strings, /150 km recorridos · reparto pendiente/);
+          assert.match(formSheet, /<c r="G5"[^>]*\/>/);
+          assert.match(formSheet, /<c r="H5"[^>]*\/>/);
           assert.match(formSheet, /<c r="J5"[^>]*><v>3<\/v>/);
           assert.match(formSheet, /<c r="C5"[^>]* t="s">/);
           const response = await exportTrips("format=detail");
@@ -548,6 +550,7 @@ test(
               arrivalAt: new Date(departureAt.getTime() + 3_600_000),
               startKm: 100 * index,
               endKm: 100 * index + index + 1,
+              km100: 0,
               reviewedAt: index % 2 ? departureAt : null,
               reviewedById: index % 2 ? admin.id : null,
             };

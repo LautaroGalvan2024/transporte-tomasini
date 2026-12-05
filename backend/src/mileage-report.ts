@@ -42,7 +42,13 @@ const monthLabel = new Intl.DateTimeFormat("es-AR", {
 });
 const slotsPerPage = 24;
 const maxFormPages = 250;
-type FormLine = { trip: MileageTrip; slots: number };
+type FormLine = {
+  trip: MileageTrip;
+  slots: number;
+  commonKm?: number;
+  km100?: number;
+  note?: string;
+};
 const headers = [
   "FECHA",
   "HORA",
@@ -50,8 +56,8 @@ const headers = [
   "FECHA",
   "HORA",
   "Llega a",
-  "Km\nRecorr.\n4.2.3",
-  "Km\nal 100%\n4.2.3",
+  "Km\ncomunes\n4.2.3",
+  "Km\nal 100 %\n4.2.3",
   "Viático\nx km\n4.2.4",
   "Control de\nDescarga\n4.2.6",
   "Simple\nPresencia\n4.2.5 B",
@@ -117,19 +123,19 @@ function dateAndTime(instant: Date): CellObject[] {
 
 const compact = (value: string) => value.trim().replace(/\s+/gu, " ");
 
-// Reserve room for wrapped routes, including long locality or customer names.
-function routeLines(value: string) {
+// Reserve room for wrapped text, including long locality or customer names.
+function wrappedLines(value: string, width: number) {
   let lines = 1;
   let used = 0;
   for (const word of compact(value).split(" ")) {
-    if (used && used + 1 + word.length > 16) {
+    if (used && used + 1 + word.length > width) {
       lines++;
       used = 0;
     }
     used += (used ? 1 : 0) + word.length;
-    while (used > 16) {
+    while (used > width) {
       lines++;
-      used -= 16;
+      used -= width;
     }
   }
   return lines;
@@ -148,35 +154,46 @@ function grid(cells: CellObject[], height: number): Row {
   }));
 }
 
-function tripLine(trip: MileageTrip, slots: number, monthly: boolean) {
+function formLine(trip: MileageTrip): FormLine {
+  const distance = tripDistance(trip);
+  const context = parseKm100Context(trip.km100Context);
+  const km100 =
+    context?.mode === "PENDING" ? undefined : (trip.km100 ?? undefined);
+  const slots = Math.max(
+    wrappedLines(trip.origin, 16),
+    wrappedLines(trip.destination, 16),
+  );
+  if (km100 === undefined) {
+    const note = `${distance} km recorridos · reparto pendiente`;
+    return { trip, note, slots: Math.max(slots, wrappedLines(note, 22)) };
+  }
+  return { trip, slots, commonKm: distance - km100, km100 };
+}
+
+function tripLine(
+  { trip, slots, commonKm, km100, note }: FormLine,
+  monthly: boolean,
+  showNotes: boolean,
+) {
   return grid(
     [
       ...dateAndTime(trip.departureAt),
       { value: compact(trip.origin), type: String, wrap: true },
       ...dateAndTime(trip.arrivalAt),
       { value: compact(trip.destination), type: String, wrap: true },
-      { value: tripDistance(trip), type: Number },
-      {
-        value:
-          parseKm100Context(trip.km100Context ?? null)?.mode === "PENDING"
-            ? undefined
-            : (trip.km100 ?? undefined),
-        type: Number,
-      },
+      { value: commonKm, type: Number },
+      { value: km100, type: Number },
       {},
       { value: trip.controlCount ?? undefined, type: Number },
       {},
       {},
       ...(monthly ? [{ value: trip.truck.plate, type: String }] : []),
+      ...(showNotes ? [{ value: note, type: String, wrap: true }] : []),
     ],
     15 * slots,
   );
 }
 
-const emptyLine = grid(
-  headers.map(() => ({})),
-  15,
-);
 function mergedRow(...cells: CellObject[]): Row {
   return cells.flatMap((cell) => [
     cell,
@@ -188,6 +205,18 @@ function formSheet(
   sheetNumber: number | "monthly",
 ): Sheet<Buffer> {
   const monthly = sheetNumber === "monthly";
+  const showNotes = lines.some((line) => line.note !== undefined);
+  const sheetHeaders = [...headers];
+  const sheetColumns = [...columns];
+  if (monthly) {
+    sheetHeaders.push("Patente");
+    sheetColumns.push({ width: 13 });
+  }
+  if (showNotes) {
+    sheetHeaders.push("Observación de km");
+    sheetColumns.push({ width: 24 });
+  }
+  const columnCount = sheetHeaders.length;
   const first = lines[0]?.trip;
   const month = first ? localDate.format(first.departureAt).slice(0, 7) : "";
   const driver = first ? compact(first.driver.user.name) : "";
@@ -219,7 +248,7 @@ function formSheet(
       },
       heading(
         "NRO DE ÍTEMS 4/2/3, 4/2/4, 4/2/5, 4/2/6, 4/2/17 y 6.1.2.",
-        monthly ? 7 : 6,
+        columnCount - 6,
       ),
     ),
     mergedRow(
@@ -227,7 +256,7 @@ function formSheet(
       heading("CUIT: 20-22054852-0", 2),
       heading(
         first ? monthLabel.format(first.departureAt) : "",
-        monthly ? 3 : 2,
+        columnCount - 10,
       ),
       heading("N°", 1),
       { bottomBorderStyle: "thin", bottomBorderColor: "#000000" },
@@ -240,11 +269,14 @@ function formSheet(
       ),
       heading("CUIL:", 1),
       ...(monthly
-        ? [heading(cuil, 6)]
-        : [heading(cuil, 2), heading("N° DE PATENTE: " + plate, 3)]),
+        ? [heading(cuil, columnCount - 7)]
+        : [
+            heading(cuil, 2),
+            heading("N° DE PATENTE: " + plate, columnCount - 9),
+          ]),
     ),
     grid(
-      (monthly ? [...headers, "Patente"] : headers).map((value) => ({
+      sheetHeaders.map((value) => ({
         value,
         type: String,
         wrap: true,
@@ -254,11 +286,15 @@ function formSheet(
     ),
   ];
   let usedSlots = 0;
-  for (const { trip, slots } of lines) {
-    data.push(tripLine(trip, slots, monthly));
-    usedSlots += slots;
+  for (const line of lines) {
+    data.push(tripLine(line, monthly, showNotes));
+    usedSlots += line.slots;
   }
   if (!monthly) {
+    const emptyLine = grid(
+      sheetHeaders.map(() => ({})),
+      15,
+    );
     for (let i = usedSlots; i < slotsPerPage; i++) data.push(emptyLine);
   }
   const last = data.length;
@@ -267,14 +303,15 @@ function formSheet(
       return i === 5 ? { value: "TOTALES", type: String, align: "left" } : {};
     const letter = "GHIJKL"[i - 6];
     const range = `${letter}5:${letter}${last}`;
-    // An incomplete count must not look like the total number of controls performed.
+    // Show totals for each mileage category and controls only when all trips have a value.
     const complete =
-      letter === "J" || letter === "H"
+      letter === "G" || letter === "H" || letter === "J"
         ? `AND(COUNT(${range})>0,COUNT(${range})=COUNT(A5:A${last}))`
         : `COUNT(${range})`;
     return { type: "Formula", value: `IF(${complete},SUM(${range}),"")` };
   });
   if (monthly) totals.push({});
+  if (showNotes) totals.push({});
   data.push(
     grid(
       totals.map((cell) => ({ ...cell, bottomBorderStyle: "medium" })),
@@ -287,7 +324,7 @@ function formSheet(
       heading("FIRMA DEL EMPLEADOR", 3),
       signatureLine,
       heading("FIRMA DEL TRABAJADOR", 3),
-      { ...signatureLine, columnSpan: monthly ? 4 : 3 },
+      { ...signatureLine, columnSpan: columnCount - 9 },
     ),
   );
   // Number first for unique, valid Excel tab names even for namesakes and multiple folios.
@@ -302,18 +339,14 @@ function formSheet(
   return {
     sheet: monthly ? monthlySheetName : sheet,
     data,
-    columns: monthly ? [...columns, { width: 13 }] : columns,
+    columns: sheetColumns,
     showGridLines: false,
     orientation: "landscape",
   };
 }
 
-function tripSlots(trip: MileageTrip) {
-  return Math.max(routeLines(trip.origin), routeLines(trip.destination));
-}
-
 export function monthlyMileageReport(trips: MileageTrip[]) {
-  const lines = trips.map((trip) => ({ trip, slots: tripSlots(trip) }));
+  const lines = trips.map(formLine);
   return writeXlsxFile(
     [formSheet(lines, "monthly")],
     printOptions(true),
@@ -348,13 +381,13 @@ export function mileageReport(trips: MileageTrip[]) {
     let page = startPage(),
       slots = 0;
     for (const trip of group) {
-      const lines = tripSlots(trip);
-      if (page.length && slots + lines > slotsPerPage) {
+      const line = formLine(trip);
+      if (page.length && slots + line.slots > slotsPerPage) {
         page = startPage();
         slots = 0;
       }
-      page.push({ trip, slots: lines });
-      slots += lines;
+      page.push(line);
+      slots += line.slots;
     }
   }
   if (!pages.length) startPage();

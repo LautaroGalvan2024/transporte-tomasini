@@ -51,7 +51,9 @@ Para resolver un provisional, administración envía PATCH `/trips/:id` con `{ve
 
 La idempotencia del alta incorpora el `km100` expresamente declarado, incluido cero, y excluye token y contexto calculado. El reenvío de una solicitud ya guardada se resuelve antes de consultar el calendario actual; cambiar ese valor con el mismo `clientRequestId` devuelve `IDEMPOTENCY_CONFLICT`. Los hashes de solicitudes anteriores que no incluían el campo siguen siendo válidos.
 
-En las planillas del contador (`form` y `monthly`), «Km recorridos» conserva la distancia total y «Km al 100%» es un subconjunto, sin restarse de ella. Los valores nulos anteriores y los provisionales se exportan vacíos; cero informado se exporta como número. El total de esa columna queda vacío si falta un valor en cualquier viaje del folio o de la hoja mensual. El detalle operativo sí muestra el kilometraje declarado provisional y la leyenda «Provisional: calendario pendiente». La selección mensual sigue dependiendo del mes de salida, sin dividir viajes entre meses.
+En las planillas del contador (`form` y `monthly`), «Km comunes» es la distancia del viaje menos los «Km al 100 %» confirmados. Cada kilómetro se cuenta en una sola columna. Por ejemplo, un viaje de 374 km hecho entero al 100 % figura con 0 km comunes y 374 km al 100 %. Cada columna suma su categoría para el folio o la hoja mensual.
+
+Si falta el dato en un viaje anterior o el reparto sigue provisional, ambas celdas quedan vacías y la fila muestra la distancia conocida junto a «reparto pendiente». En ese caso, ambos totales de kilómetros de esa hoja quedan vacíos. Un cero confirmado se exporta como número. El detalle operativo muestra el kilometraje declarado provisional y la leyenda «Provisional: calendario pendiente». La selección mensual sigue dependiendo del mes de salida, sin dividir viajes entre meses.
 
 ### Administración del calendario
 
